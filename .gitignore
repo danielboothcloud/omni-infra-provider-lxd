@@ -1,0 +1,6 @@
+/dist/
+coverage.txt
+*.pem
+*.key
+*.crt
+.env

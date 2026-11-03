@@ -1,0 +1,6 @@
+version: v2
+plugins:
+  # Plain protobuf is enough: COSI falls back to proto.Marshal without vtproto methods.
+  - local: protoc-gen-go
+    out: api
+    opt: paths=source_relative

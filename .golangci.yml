@@ -1,0 +1,47 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gocritic
+    - gosec
+    - misspell
+    - nilnil
+    - noctx
+    - nolintlint
+    - revive
+    - unconvert
+    - wrapcheck
+  settings:
+    wrapcheck:
+      # The lxd package already wraps with context; its errors pass through as is.
+      ignore-package-globs:
+        - github.com/danielbooth-cloud/omni-infra-provider-lxd/*
+        - github.com/siderolabs/omni/client/pkg/infra/provision
+  exclusions:
+    presets:
+      - comments
+      - std-error-handling
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+          - wrapcheck
+      # The fake returns errors in the shape LXD does; wrapping would hide that.
+      - path: internal/lxd/lxdtest/
+        linters:
+          - wrapcheck
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/danielbooth-cloud/omni-infra-provider-lxd

@@ -1,0 +1,32 @@
+[tools]
+go = "1.27.3"
+buf = "1.75.0"
+# Keep in step with google.golang.org/protobuf in go.mod, so generated code and runtime agree.
+protoc-gen-go = "1.36.12"
+golangci-lint = "2.15.0"
+# Maintained fork of actionlint; the binary is `jactionlint`.
+jactionlint = "2.4.0"
+# Same version as the Omni server, for `omnictl infraprovider create` and debugging.
+omnictl = "1.13.2"
+
+[env]
+CGO_ENABLED = "0"
+
+[tasks.generate]
+description = "Regenerate protobuf code for the provider state"
+run = "buf generate"
+
+[tasks.test]
+description = "Run unit tests"
+# The race detector needs cgo.
+env = { CGO_ENABLED = "1" }
+run = "go test -race ./..."
+
+[tasks.lint]
+description = "Run linters"
+run = ["golangci-lint run", "jactionlint"]
+
+[tasks.build]
+description = "Build the provider binary for linux/amd64"
+env = { GOOS = "linux", GOARCH = "amd64" }
+run = "go build -trimpath -o dist/omni-infra-provider-lxd ./cmd/omni-infra-provider-lxd"

@@ -1,0 +1,49 @@
+{
+  "type": "object",
+  "properties": {
+    "project": {
+      "type": "string",
+      "description": "LXD project for the VM, for example ops. The provider must be allowed to use it (--lxd-projects)."
+    },
+    "cpu": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Number of vCPUs (limits.cpu)"
+    },
+    "memory": {
+      "type": "integer",
+      "minimum": 2048,
+      "description": "Memory in MiB (limits.memory)"
+    },
+    "disk_size": {
+      "type": "integer",
+      "minimum": 10,
+      "description": "Root disk size in GiB"
+    },
+    "storage_pool": {
+      "type": "string",
+      "description": "Storage pool for the root disk. Defaults to default."
+    },
+    "network": {
+      "type": "string",
+      "description": "Managed network for eth0, for example ops-ovn. Leave empty to use the NIC from the profiles."
+    },
+    "target": {
+      "type": "string",
+      "description": "Cluster member name, or @group for a cluster group. Leave empty to let LXD pick the member."
+    },
+    "profiles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Profiles to apply, in order. Defaults to [default]."
+    }
+  },
+  "required": [
+    "project",
+    "cpu",
+    "memory",
+    "disk_size"
+  ]
+}

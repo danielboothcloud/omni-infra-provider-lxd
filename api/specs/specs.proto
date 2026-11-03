@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package lxdspecs;
+
+option go_package = "github.com/danielbooth-cloud/omni-infra-provider-lxd/api/specs";
+
+// MachineSpec is the provider state Omni stores per machine request.
+//
+// Deprovision gets only this and the request, so it records everything needed to find
+// the instance again even if the machine class changes later.
+message MachineSpec {
+  // SMBIOS UUID (LXD volatile.uuid), which Omni uses as the machine ID.
+  string uuid = 1;
+  string schematic = 2;
+  string talos_version = 3;
+  string project = 4;
+  string instance_name = 5;
+  string image_alias = 6;
+  string image_fingerprint = 7;
+  // Cluster member the instance runs on, for logs only: LXD finds the instance by name.
+  string location = 8;
+}
