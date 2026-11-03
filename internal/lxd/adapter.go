@@ -43,7 +43,7 @@ func (a *adapter) GetInstance(_ context.Context, project, name string) (*api.Ins
 
 func (a *adapter) ListInstances(_ context.Context, project string) ([]api.Instance, error) {
 	instances, err := a.server.UseProject(project).GetInstances(lxdclient.GetInstancesArgs{
-		InstanceType: api.InstanceTypeVM,
+		InstanceType: api.InstanceTypeAny,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list instances: %w", err)

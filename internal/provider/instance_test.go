@@ -28,6 +28,52 @@ func TestInstanceName(t *testing.T) {
 	}
 }
 
+func TestPrefixedName(t *testing.T) {
+	t.Parallel()
+
+	used := func(names ...string) map[string]struct{} {
+		m := map[string]struct{}{}
+		for _, n := range names {
+			m[n] = struct{}{}
+		}
+
+		return m
+	}
+
+	tests := []struct {
+		name string
+		used map[string]struct{}
+		want string
+	}{
+		{name: "empty project", used: used(), want: "ops-cp-1"},
+		{name: "first gap", used: used("ops-cp-1", "ops-cp-3"), want: "ops-cp-2"},
+		{name: "no gap", used: used("ops-cp-1", "ops-cp-2"), want: "ops-cp-3"},
+		{name: "freed first number", used: used("ops-cp-2", "ops-cp-3"), want: "ops-cp-1"},
+		// Only the exact name blocks a number.
+		{name: "other names", used: used("ops-cp-01", "ops-cp", "ops-cp-1a", "omni-server"), want: "ops-cp-1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			name, err := prefixedName("ops-cp", tt.used)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, name)
+		})
+	}
+}
+
+func TestPrefixedNameFitsHostnameRules(t *testing.T) {
+	t.Parallel()
+
+	prefix := strings.Repeat("a", maxNamePrefixLength)
+
+	name, err := prefixedName(prefix, nil)
+	require.NoError(t, err)
+	assert.Len(t, name, maxNamePrefixLength+2)
+}
+
 func TestInstanceRequest(t *testing.T) {
 	t.Parallel()
 

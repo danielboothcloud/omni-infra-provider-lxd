@@ -20,10 +20,10 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/lxd"
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/provider"
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/provider/meta"
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/version"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/lxd"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/provider"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/provider/meta"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/version"
 )
 
 //go:embed data/icon.svg

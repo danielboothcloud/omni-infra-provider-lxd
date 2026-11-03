@@ -30,9 +30,9 @@ import (
 	"go.uber.org/zap/zaptest"
 	"golang.org/x/sync/errgroup"
 
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/lxd/lxdtest"
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/provider/meta"
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/provider/resources"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/lxd/lxdtest"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/provider/meta"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/provider/resources"
 )
 
 const (
@@ -116,7 +116,10 @@ func setupOmni(t *testing.T, p *Provisioner, resolver *recordingResolver) (conte
 	eg, egCtx := errgroup.WithContext(ctx)
 
 	eg.Go(func() error {
-		return provider.Run(egCtx, zaptest.NewLogger(t), infra.WithState(st), infra.WithInstallationMediaResolver(resolver.resolve))
+		// The same concurrency as the --concurrency default, so requests race as they do
+		// in production.
+		return provider.Run(egCtx, zaptest.NewLogger(t), infra.WithState(st), infra.WithInstallationMediaResolver(resolver.resolve),
+			infra.WithConcurrency(4))
 	})
 
 	t.Cleanup(func() {

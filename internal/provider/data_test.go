@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -39,16 +41,38 @@ memory: 12288
 disk_size: 30
 network: ops-ovn
 target: microcloud-node-1
+name_prefix: ops-cp
 `), &d))
 
 	assert.Equal(t, Data{
-		Project:   "ops",
-		CPU:       3,
-		MemoryMiB: 12288,
-		DiskGiB:   30,
-		Network:   "ops-ovn",
-		Target:    "microcloud-node-1",
+		Project:    "ops",
+		CPU:        3,
+		MemoryMiB:  12288,
+		DiskGiB:    30,
+		Network:    "ops-ovn",
+		Target:     "microcloud-node-1",
+		NamePrefix: "ops-cp",
 	}, d)
+}
+
+// TestSchemaNamePrefixMatchesValidate keeps the schema's limits in step with
+// validateNamePrefix.
+func TestSchemaNamePrefixMatchesValidate(t *testing.T) {
+	t.Parallel()
+
+	var schema struct {
+		Properties map[string]struct {
+			MaxLength int    `json:"maxLength"`
+			Pattern   string `json:"pattern"`
+		} `json:"properties"`
+	}
+
+	require.NoError(t, json.Unmarshal([]byte(Schema), &schema))
+
+	prop, ok := schema.Properties["name_prefix"]
+	require.True(t, ok)
+	assert.Equal(t, maxNamePrefixLength, prop.MaxLength)
+	assert.Equal(t, namePrefixPattern.String(), prop.Pattern)
 }
 
 func TestDataValidate(t *testing.T) {
@@ -77,6 +101,18 @@ func TestDataValidate(t *testing.T) {
 			name:   "no profiles but network",
 			mutate: func(d *Data) { d.Profiles = []string{}; d.Network = "ops-ovn" },
 		},
+		{name: "name prefix", mutate: func(d *Data) { d.NamePrefix = "ops-control-plane" }},
+		{name: "numeric name prefix", mutate: func(d *Data) { d.NamePrefix = "42" }},
+		{name: "longest name prefix", mutate: func(d *Data) { d.NamePrefix = strings.Repeat("a", 58) }},
+		{
+			name:    "name prefix too long",
+			mutate:  func(d *Data) { d.NamePrefix = strings.Repeat("a", 59) },
+			wantErr: "name_prefix must be at most 58 characters",
+		},
+		{name: "upper-case name prefix", mutate: func(d *Data) { d.NamePrefix = "Ops" }, wantErr: "lower-case"},
+		{name: "name prefix with dot", mutate: func(d *Data) { d.NamePrefix = "ops.cp" }, wantErr: "lower-case"},
+		{name: "name prefix leading hyphen", mutate: func(d *Data) { d.NamePrefix = "-ops" }, wantErr: "hyphen"},
+		{name: "name prefix trailing hyphen", mutate: func(d *Data) { d.NamePrefix = "ops-" }, wantErr: "hyphen"},
 	}
 
 	for _, tt := range tests {

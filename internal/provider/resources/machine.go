@@ -8,8 +8,8 @@ import (
 	"github.com/cosi-project/runtime/pkg/resource/typed"
 	"github.com/siderolabs/omni/client/pkg/infra"
 
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/api/specs"
-	providermeta "github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/provider/meta"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/api/specs"
+	providermeta "github.com/danielboothcloud/omni-infra-provider-lxd/internal/provider/meta"
 )
 
 // NewMachine creates a Machine resource.

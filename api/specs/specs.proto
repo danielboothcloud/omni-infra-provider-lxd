@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package lxdspecs;
 
-option go_package = "github.com/danielbooth-cloud/omni-infra-provider-lxd/api/specs";
+option go_package = "github.com/danielboothcloud/omni-infra-provider-lxd/api/specs";
 
 // MachineSpec is the provider state Omni stores per machine request.
 //

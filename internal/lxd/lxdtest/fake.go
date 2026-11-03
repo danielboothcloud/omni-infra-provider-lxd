@@ -15,7 +15,7 @@ import (
 	"github.com/canonical/lxd/shared/api"
 	"github.com/google/uuid"
 
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/lxd"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/lxd"
 )
 
 // DefaultLocation is the member the fake reports when a create has no target.
@@ -33,6 +33,11 @@ type Fake struct {
 	// Fail makes the named method (for example "CreateInstance") return the error
 	// until the test removes the entry.
 	Fail map[string]error
+	// BeforeCreateInstance runs at the start of CreateInstance, without the lock, so it
+	// can call AddInstance to model another client that takes the name first. A
+	// non-nil error is returned from CreateInstance. Set it before the code under test
+	// runs.
+	BeforeCreateInstance func(project string, req api.InstancesPost) error
 
 	Server api.Server
 
@@ -40,6 +45,7 @@ type Fake struct {
 	images    map[string]map[string]*api.Image
 	aliases   map[string]map[string]*api.ImageAliasesEntry
 	calls     map[string]int
+	failOnce  map[string]error
 
 	mu sync.Mutex
 }
@@ -56,7 +62,33 @@ func New() *Fake {
 		images:    map[string]map[string]*api.Image{},
 		aliases:   map[string]map[string]*api.ImageAliasesEntry{},
 		calls:     map[string]int{},
+		failOnce:  map[string]error{},
 	}
+}
+
+// FailOnce makes the next call of the named method return err. Unlike Fail, it is
+// safe to call while the code under test runs, for example from BeforeCreateInstance.
+func (f *Fake) FailOnce(method string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.failOnce[method] = err
+}
+
+// RemoveInstance deletes an instance as another client would, without counting a call.
+func (f *Fake) RemoveInstance(project, name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	delete(f.instances[project], name)
+}
+
+// InstanceNames returns the sorted names of the instances in a project.
+func (f *Fake) InstanceNames(project string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Sorted(maps.Keys(f.instances[project]))
 }
 
 // Clear removes an injected error. Use it instead of writing Fail while the code
@@ -134,6 +166,12 @@ func (f *Fake) Image(project, fingerprint string) *api.Image {
 func (f *Fake) record(method string) error {
 	f.calls[method]++
 
+	if err, ok := f.failOnce[method]; ok {
+		delete(f.failOnce, method)
+
+		return err
+	}
+
 	return f.Fail[method]
 }
 
@@ -191,6 +229,16 @@ func (f *Fake) ListInstances(_ context.Context, project string) ([]api.Instance,
 }
 
 func (f *Fake) CreateInstance(_ context.Context, project, target string, req api.InstancesPost) error {
+	if f.BeforeCreateInstance != nil {
+		if err := f.BeforeCreateInstance(project, req); err != nil {
+			f.mu.Lock()
+			f.calls["CreateInstance"]++
+			f.mu.Unlock()
+
+			return err
+		}
+	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 

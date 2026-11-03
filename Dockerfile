@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath \
-      -ldflags "-s -w -X github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/version.Tag=${VERSION} -X github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/version.SHA=${SHA}" \
+      -ldflags "-s -w -X github.com/danielboothcloud/omni-infra-provider-lxd/internal/version.Tag=${VERSION} -X github.com/danielboothcloud/omni-infra-provider-lxd/internal/version.SHA=${SHA}" \
       -o /out/omni-infra-provider-lxd ./cmd/omni-infra-provider-lxd
 
 # static: no libc needed (CGO off); it still carries CA certificates, which the
@@ -32,7 +32,7 @@ FROM gcr.io/distroless/static-debian13:nonroot
 
 COPY --from=build /out/omni-infra-provider-lxd /omni-infra-provider-lxd
 
-LABEL org.opencontainers.image.source=https://github.com/danielbooth-cloud/omni-infra-provider-lxd \
+LABEL org.opencontainers.image.source=https://github.com/danielboothcloud/omni-infra-provider-lxd \
       org.opencontainers.image.description="Sidero Omni infrastructure provider for LXD" \
       org.opencontainers.image.licenses=MIT
 

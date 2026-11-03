@@ -21,7 +21,7 @@ linters:
     wrapcheck:
       # The lxd package already wraps with context; its errors pass through as is.
       ignore-package-globs:
-        - github.com/danielbooth-cloud/omni-infra-provider-lxd/*
+        - github.com/danielboothcloud/omni-infra-provider-lxd/*
         - github.com/siderolabs/omni/client/pkg/infra/provision
   exclusions:
     presets:
@@ -44,4 +44,4 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/danielbooth-cloud/omni-infra-provider-lxd
+        - github.com/danielboothcloud/omni-infra-provider-lxd

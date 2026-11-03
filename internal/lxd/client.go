@@ -22,6 +22,8 @@ type Client interface {
 	GetServer(ctx context.Context) (*api.Server, error)
 
 	GetInstance(ctx context.Context, project, name string) (*api.Instance, error)
+	// ListInstances returns instances of every type. Containers and VMs share one name
+	// space in a project, so name selection must see both.
 	ListInstances(ctx context.Context, project string) ([]api.Instance, error)
 	// CreateInstance places the instance on target when it is not empty (a member name
 	// or "@group"), otherwise LXD's scheduler picks the member.

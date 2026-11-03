@@ -14,8 +14,8 @@ import (
 	"github.com/siderolabs/omni/client/pkg/omni/resources/infra"
 	"go.uber.org/zap"
 
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/lxd"
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/provider/resources"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/lxd"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/provider/resources"
 )
 
 const (
@@ -31,6 +31,10 @@ const (
 
 	configBaseImage = "volatile.base_image"
 	configUUID      = "volatile.uuid"
+
+	// maxNameAttempts limits how often one createVM run picks another number when
+	// other instances take the names it chose.
+	maxNameAttempts = 5
 )
 
 // Options configures a Provisioner.
@@ -147,10 +151,21 @@ func (p *Provisioner) markers(pc pctx) instanceMarkers {
 
 // validateRequest records where the instance will live. Deprovision reads only the
 // state, so the project must be stored before anything exists in LXD.
+//
+// With name_prefix, createVM picks the name, because the lowest free number must be
+// read from LXD just before the create.
 func (p *Provisioner) validateRequest(_ context.Context, _ *zap.Logger, pc pctx) error {
 	data, err := p.providerData(pc)
 	if err != nil {
 		return err
+	}
+
+	spec := pc.State.TypedSpec().Value
+	spec.Project = data.Project
+	spec.TalosVersion = pc.GetTalosVersion()
+
+	if data.NamePrefix != "" {
+		return nil
 	}
 
 	name, err := instanceName(pc.GetRequestID())
@@ -158,10 +173,7 @@ func (p *Provisioner) validateRequest(_ context.Context, _ *zap.Logger, pc pctx)
 		return err
 	}
 
-	spec := pc.State.TypedSpec().Value
-	spec.Project = data.Project
 	spec.InstanceName = name
-	spec.TalosVersion = pc.GetTalosVersion()
 
 	return nil
 }
@@ -209,36 +221,120 @@ func (p *Provisioner) resolveImage(ctx context.Context, logger *zap.Logger, pc p
 }
 
 // createVM creates the stopped instance, or adopts it after a retry.
+//
+// With name_prefix, the chosen name goes into the state, and every later step and
+// Deprovision use only that stored name. A stored name changes only when an instance
+// that this request did not create holds it; then createVM picks the next free number.
 func (p *Provisioner) createVM(ctx context.Context, logger *zap.Logger, pc pctx) error {
-	spec := pc.State.TypedSpec().Value
-	markers := p.markers(pc)
-
-	inst, err := p.ownedInstance(ctx, spec.Project, spec.InstanceName, markers)
-	if err != nil {
-		return err
-	}
-
-	if inst == nil {
-		if err = p.createInstance(ctx, logger, pc, markers); err != nil {
-			return err
-		}
-
-		if inst, err = p.lxd.GetInstance(ctx, spec.Project, spec.InstanceName); err != nil {
-			return fmt.Errorf("read instance %s: %w", spec.InstanceName, err)
-		}
-	}
-
-	spec.Location = inst.Location
-
-	return nil
-}
-
-func (p *Provisioner) createInstance(ctx context.Context, logger *zap.Logger, pc pctx, markers instanceMarkers) error {
 	data, err := p.providerData(pc)
 	if err != nil {
 		return err
 	}
 
+	spec := pc.State.TypedSpec().Value
+
+	for range maxNameAttempts {
+		inst, ensureErr := p.ensureInstance(ctx, logger, pc, data)
+
+		var foreign *foreignInstanceError
+		if data.NamePrefix != "" && errors.As(ensureErr, &foreign) {
+			// A concurrent request, or something outside Omni, took the name first.
+			logger.Info("instance name is taken, choosing the next free number", zap.String("instance", spec.InstanceName))
+
+			spec.InstanceName = ""
+
+			continue
+		}
+
+		if ensureErr != nil {
+			return ensureErr
+		}
+
+		spec.Location = inst.Location
+
+		return nil
+	}
+
+	// A retry error saves the state, so the next run starts with no stored name.
+	return provision.NewRetryErrorf(p.intervals.retry, "no free instance name with prefix %q after %d attempts", data.NamePrefix, maxNameAttempts)
+}
+
+// ensureInstance returns the request's instance and creates it when it does not exist.
+// It returns a *foreignInstanceError when an instance of another owner holds the name.
+func (p *Provisioner) ensureInstance(ctx context.Context, logger *zap.Logger, pc pctx, data Data) (*api.Instance, error) {
+	spec := pc.State.TypedSpec().Value
+	markers := p.markers(pc)
+
+	if spec.InstanceName == "" {
+		name, err := p.chooseName(ctx, spec.Project, data.NamePrefix, markers)
+		if err != nil {
+			return nil, err
+		}
+
+		spec.InstanceName = name
+
+		logger.Info("chose instance name", zap.String("instance", name))
+	}
+
+	inst, err := p.ownedInstance(ctx, spec.Project, spec.InstanceName, markers)
+	if err != nil || inst != nil {
+		return inst, err
+	}
+
+	if err = p.createInstance(ctx, logger, pc, data, markers); err != nil {
+		return nil, err
+	}
+
+	// The instance exists now. A retry error saves the state, so the next run uses the
+	// stored name; another error would discard it.
+	if inst, err = p.lxd.GetInstance(ctx, spec.Project, spec.InstanceName); err != nil {
+		return nil, provision.NewRetryErrorf(p.intervals.retry, "read instance %s: %w", spec.InstanceName, err)
+	}
+
+	return inst, nil
+}
+
+// chooseName returns the name for a request that has no stored name.
+//
+// Without a prefix it is the request ID. With a prefix it is the name of an instance
+// this request already owns, else <prefix>-<n> with the lowest free n. A create can
+// succeed in LXD and still return an error, for example when the wait for the
+// operation ends. An error that is not a retry error does not save the state, so the
+// name is lost; adoption by the markers stops a second instance for the request.
+func (p *Provisioner) chooseName(ctx context.Context, project, prefix string, markers instanceMarkers) (string, error) {
+	if prefix == "" {
+		return instanceName(markers.RequestID)
+	}
+
+	instances, err := p.lxd.ListInstances(ctx, project)
+	if err != nil {
+		return "", fmt.Errorf("list instances in project %s: %w", project, err)
+	}
+
+	if name := ownedName(instances, markers); name != "" {
+		return name, nil
+	}
+
+	used := make(map[string]struct{}, len(instances))
+	for i := range instances {
+		used[instances[i].Name] = struct{}{}
+	}
+
+	return prefixedName(prefix, used)
+}
+
+// ownedName returns the name of the first instance that this request owns, or "".
+func ownedName(instances []api.Instance, markers instanceMarkers) string {
+	for i := range instances {
+		if ownedBy(&instances[i], markers) {
+			return instances[i].Name
+		}
+	}
+
+	return ""
+}
+
+func (p *Provisioner) createInstance(ctx context.Context, logger *zap.Logger, pc pctx, data Data, markers instanceMarkers) error {
 	spec := pc.State.TypedSpec().Value
 
 	p.imageMu.RLock()
@@ -254,7 +350,7 @@ func (p *Provisioner) createInstance(ctx context.Context, logger *zap.Logger, pc
 	req := instanceRequest(data, spec.InstanceName, fingerprint, markers)
 
 	if err = p.lxd.CreateInstance(ctx, spec.Project, data.Target, req); err != nil {
-		return fmt.Errorf("create instance %s in project %s: %w", spec.InstanceName, spec.Project, err)
+		return p.createFailed(ctx, logger, spec.Project, spec.InstanceName, markers, err)
 	}
 
 	logger.Info("created instance",
@@ -266,9 +362,39 @@ func (p *Provisioner) createInstance(ctx context.Context, logger *zap.Logger, pc
 	return nil
 }
 
+// createFailed finds out what a failed create means.
+//
+// LXD reports a taken name as 409 before the create operation starts. But when two
+// creates race inside LXD, the second fails in the operation, and the status code is
+// lost. So the name is read again instead of trusting the error. An instance that this
+// request owns means the create already happened. A foreign instance means the name is
+// taken, and createFailed returns a *foreignInstanceError.
+func (p *Provisioner) createFailed(ctx context.Context, logger *zap.Logger, project, name string, markers instanceMarkers, createErr error) error {
+	inst, err := p.ownedInstance(ctx, project, name, markers)
+
+	var foreign *foreignInstanceError
+
+	switch {
+	case errors.As(err, &foreign):
+		return err
+	case err == nil && inst != nil:
+		logger.Info("instance already exists for this request", zap.String("instance", name), zap.NamedError("create_error", createErr))
+
+		return nil
+	default:
+		return fmt.Errorf("create instance %s in project %s: %w", name, project, createErr)
+	}
+}
+
 // ownedInstance returns the instance if it exists and belongs to this request, nil if
-// it does not exist, and an error if another owner holds the name.
+// it does not exist, and a *foreignInstanceError if another owner holds the name.
 func (p *Provisioner) ownedInstance(ctx context.Context, project, name string, markers instanceMarkers) (*api.Instance, error) {
+	if name == "" {
+		// Later steps run only after createVM stored the name. LXD must never get an
+		// empty name: GET /1.0/instances/ is the instance list.
+		return nil, errors.New("no instance name is stored for this machine request")
+	}
+
 	inst, err := p.lxd.GetInstance(ctx, project, name)
 	if lxd.IsNotFound(err) {
 		return nil, nil //nolint:nilnil
@@ -279,7 +405,7 @@ func (p *Provisioner) ownedInstance(ctx context.Context, project, name string, m
 	}
 
 	if !ownedBy(inst, markers) {
-		return nil, fmt.Errorf("instance %s already exists in project %s and was not created for this machine request; delete or rename it", name, project)
+		return nil, &foreignInstanceError{name: name, project: project}
 	}
 
 	return inst, nil
@@ -312,8 +438,15 @@ func (p *Provisioner) mapUUID(ctx context.Context, _ *zap.Logger, pc pctx) error
 	return nil
 }
 
+// hostnamePatch sets the hostname to the stored instance name, so the Kubernetes node
+// name and the LXD instance name are the same.
 func (p *Provisioner) hostnamePatch(ctx context.Context, _ *zap.Logger, pc pctx) error {
-	data, err := hostnamePatch(pc.State.TypedSpec().Value.InstanceName)
+	name := pc.State.TypedSpec().Value.InstanceName
+	if name == "" {
+		return errors.New("no instance name is stored for this machine request")
+	}
+
+	data, err := hostnamePatch(name)
 	if err != nil {
 		return err
 	}
@@ -358,26 +491,43 @@ func (p *Provisioner) Deprovision(ctx context.Context, logger *zap.Logger, machi
 	spec := machine.TypedSpec().Value
 
 	// validateRequest never completed, so nothing was created.
-	if spec.Project == "" || spec.InstanceName == "" {
+	if spec.Project == "" {
 		return nil
 	}
 
 	markers := instanceMarkers{ProviderID: p.providerID, RequestID: request.Metadata().ID()}
-	logger = logger.With(zap.String("instance", spec.InstanceName), zap.String("project", spec.Project))
 
-	inst, err := p.lxd.GetInstance(ctx, spec.Project, spec.InstanceName)
+	// Only the stored name is used: with name_prefix, the request ID does not give it.
+	name := spec.InstanceName
+	if name == "" {
+		// With name_prefix, no name is stored until createVM stores one. A create that
+		// failed after LXD made the instance can leave it without a stored name, so
+		// find it by its markers.
+		instances, err := p.lxd.ListInstances(ctx, spec.Project)
+		if err != nil {
+			return fmt.Errorf("list instances in project %s: %w", spec.Project, err)
+		}
+
+		if name = ownedName(instances, markers); name == "" {
+			return nil
+		}
+	}
+
+	logger = logger.With(zap.String("instance", name), zap.String("project", spec.Project))
+
+	inst, err := p.lxd.GetInstance(ctx, spec.Project, name)
 
 	switch {
 	case lxd.IsNotFound(err):
 		logger.Info("instance already gone")
 	case err != nil:
-		return fmt.Errorf("read instance %s: %w", spec.InstanceName, err)
+		return fmt.Errorf("read instance %s: %w", name, err)
 	case !ownedBy(inst, markers):
 		// Never delete what this request did not create; the request can still finish.
 		logger.Warn("instance is not owned by this machine request, leaving it in place")
 	default:
-		if err = p.lxd.DeleteInstance(ctx, spec.Project, spec.InstanceName); err != nil && !lxd.IsNotFound(err) {
-			return fmt.Errorf("delete instance %s: %w", spec.InstanceName, err)
+		if err = p.lxd.DeleteInstance(ctx, spec.Project, name); err != nil && !lxd.IsNotFound(err) {
+			return fmt.Errorf("delete instance %s: %w", name, err)
 		}
 
 		logger.Info("deleted instance")

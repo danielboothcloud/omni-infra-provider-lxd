@@ -7,7 +7,7 @@ import (
 	"github.com/canonical/lxd/shared/api"
 	"github.com/stretchr/testify/assert"
 
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/lxd/lxdtest"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/lxd/lxdtest"
 )
 
 func TestHealthCheck(t *testing.T) {

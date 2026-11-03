@@ -38,6 +38,12 @@
         "type": "string"
       },
       "description": "Profiles to apply, in order. Defaults to [default]."
+    },
+    "name_prefix": {
+      "type": "string",
+      "maxLength": 58,
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+      "description": "Names VMs <name_prefix>-<n> with the lowest free n, for example ops-cp-1. The name is also the hostname and node name. Leave empty to use the machine request ID."
     }
   },
   "required": [

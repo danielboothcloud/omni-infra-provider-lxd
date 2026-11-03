@@ -32,6 +32,37 @@ func instanceName(requestID string) (string, error) {
 	return requestID, nil
 }
 
+// prefixedName returns <prefix>-<n> for the lowest n >= 1 that is not in used.
+//
+// used holds the names of every instance in the project, not only this provider's:
+// a foreign instance with a matching name blocks its number, so the provider never
+// collides with it or adopts it. A gap, for example after a delete, is used again.
+func prefixedName(prefix string, used map[string]struct{}) (string, error) {
+	for n := 1; ; n++ {
+		name := prefix + "-" + strconv.Itoa(n)
+		if _, taken := used[name]; taken {
+			continue
+		}
+
+		if err := validate.IsHostname(name); err != nil {
+			return "", fmt.Errorf("instance name %q from name_prefix is not valid: %w", name, err)
+		}
+
+		return name, nil
+	}
+}
+
+// foreignInstanceError means an instance that this request did not create holds the
+// name. With name_prefix the provider picks another number; without it the request
+// fails, because the name is fixed.
+type foreignInstanceError struct {
+	name, project string
+}
+
+func (e *foreignInstanceError) Error() string {
+	return fmt.Sprintf("instance %s already exists in project %s and was not created for this machine request; delete or rename it", e.name, e.project)
+}
+
 // instanceMarkers are the identity config keys for a request's instance.
 type instanceMarkers struct {
 	ProviderID string

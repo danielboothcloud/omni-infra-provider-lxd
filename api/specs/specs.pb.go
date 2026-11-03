@@ -141,7 +141,7 @@ const file_specs_specs_proto_rawDesc = "" +
 	"\vimage_alias\x18\x06 \x01(\tR\n" +
 	"imageAlias\x12+\n" +
 	"\x11image_fingerprint\x18\a \x01(\tR\x10imageFingerprint\x12\x1a\n" +
-	"\blocation\x18\b \x01(\tR\blocationB@Z>github.com/danielbooth-cloud/omni-infra-provider-lxd/api/specsb\x06proto3"
+	"\blocation\x18\b \x01(\tR\blocationB?Z=github.com/danielboothcloud/omni-infra-provider-lxd/api/specsb\x06proto3"
 
 var (
 	file_specs_specs_proto_rawDescOnce sync.Once

@@ -2,7 +2,7 @@
   "defaultRecipe": "default",
   "recipes": {
     "default": {
-      "description": "Recipe for seeker",
+      "description": "Recipe for omni-lxd-provider",
       "model": "anthropic/claude-opus-5-5",
       "thinkingLevel": "high",
       "permissionMode": "auto",

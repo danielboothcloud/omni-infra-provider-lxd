@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 )
 
@@ -23,7 +24,17 @@ const (
 	minDiskGiB    = 10
 	minCPUs       = 1
 	maxNameLength = 63
+
+	// nameSuffixRoom is the room name_prefix leaves for "-<n>": a hyphen and up to
+	// four digits.
+	nameSuffixRoom      = 5
+	maxNamePrefixLength = maxNameLength - nameSuffixRoom
 )
+
+// namePrefixPattern is a hostname label in lower case. Kubernetes lowercases the
+// hostname for the node name, so an upper-case prefix would give a node name that
+// differs from the LXD instance name.
+var namePrefixPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 // Data is the machine-class provider data.
 //
@@ -39,6 +50,9 @@ type Data struct {
 	CPU       int      `yaml:"cpu"`
 	MemoryMiB uint64   `yaml:"memory"`
 	DiskGiB   int      `yaml:"disk_size"`
+	// NamePrefix, when set, names instances <name_prefix>-<n> with the lowest free n,
+	// instead of by request ID.
+	NamePrefix string `yaml:"name_prefix,omitempty"`
 }
 
 // withDefaults returns a copy with optional fields filled in.
@@ -81,10 +95,28 @@ func (d Data) validate(allowedProjects []string) error {
 		errs = append(errs, fmt.Errorf("disk_size must be at least %d GiB", minDiskGiB))
 	}
 
+	if d.NamePrefix != "" {
+		if err := validateNamePrefix(d.NamePrefix); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
 	// Without either, the VM gets no NIC and can never reach Omni.
 	if len(d.Profiles) == 0 && d.Network == "" {
 		errs = append(errs, errors.New("set network, or profiles with a NIC: an empty profile list leaves the VM without one"))
 	}
 
 	return errors.Join(errs...)
+}
+
+func validateNamePrefix(prefix string) error {
+	if len(prefix) > maxNamePrefixLength {
+		return fmt.Errorf("name_prefix must be at most %d characters, to leave room for -<n>", maxNamePrefixLength)
+	}
+
+	if !namePrefixPattern.MatchString(prefix) {
+		return fmt.Errorf("name_prefix %q must contain only lower-case letters, digits and hyphens, and must not start or end with a hyphen", prefix)
+	}
+
+	return nil
 }

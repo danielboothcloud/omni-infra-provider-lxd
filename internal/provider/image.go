@@ -18,7 +18,7 @@ import (
 	"go.uber.org/zap"
 	"go.yaml.in/yaml/v4"
 
-	"github.com/danielbooth-cloud/omni-infra-provider-lxd/internal/lxd"
+	"github.com/danielboothcloud/omni-infra-provider-lxd/internal/lxd"
 )
 
 // Image properties that mark an image as imported by this provider. Image cleanup

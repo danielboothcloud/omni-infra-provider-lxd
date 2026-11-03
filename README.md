@@ -19,8 +19,11 @@ after a failure or a restart.
    of the schematic, so the VM needs no cidata disk. The provider imports the image
    into LXD once, as `talos-<version>-<schematic[:8]>`, and requests that need the
    same image share the import.
-3. `createVM`: creates a stopped VM named after the request ID, for example
-   `ops-workers-x7k2pq`.
+3. `createVM`: creates a stopped VM. By default the VM name is the request ID, for
+   example `ops-workers-x7k2pq`. When the machine class sets `name_prefix`, the
+   name is `<name_prefix>-<n>`, for example `ops-cp-1` (see
+   [VM names](#vm-names)). The provider stores the name in its state. All later
+   steps and Deprovision use the stored name.
 4. `mapUUID`: reads the VM's `volatile.uuid` (its SMBIOS UUID, which Omni uses as the
    machine ID) and links the machine to the request in Omni.
 5. `hostnamePatch`: creates a Talos `HostnameConfig` patch, so the node's hostname is
@@ -39,7 +42,25 @@ to a project can still reach every instance in that project, for example
 only deletes images with the `omni.provider-id` property.
 
 If a VM with the request's name exists without the markers, the request fails with
-an error and the VM is not changed.
+an error and the VM is not changed. With `name_prefix`, the provider picks the next
+free number instead.
+
+### VM names
+
+When `name_prefix` is set, `createVM` lists all instances in the project and picks
+`<name_prefix>-<n>` with the lowest `n` (1 or more) that no instance uses:
+
+- Every instance counts, including containers and instances without the markers.
+  The provider never uses or adopts a VM that it did not create.
+- A deleted VM frees its number, and the next request uses it again.
+- After a retry, the request keeps its stored name. The number does not change.
+- Concurrent requests can pick the same number. If the create fails because another
+  instance has the name, the provider clears the stored name and picks the next free
+  number. If the instance with that name belongs to the same request, the provider
+  uses it as the created VM.
+
+The hostname patch uses the VM name, so the Kubernetes node name is the same as the
+LXD instance name.
 
 ### Limits
 
@@ -113,7 +134,7 @@ podman run -d --name omni-infra-provider-lxd --network host \
   -e LXD_SERVER_CERT_FILE=/run/secrets/lxd-server.crt \
   -e LXD_PROJECTS=ops \
   -v /var/lib/omni-infra-provider-lxd:/run/secrets:ro \
-  ghcr.io/danielbooth-cloud/omni-infra-provider-lxd:v0.1.0
+  ghcr.io/danielboothcloud/omni-infra-provider-lxd:v0.1.0
 ```
 
 At startup the provider checks that LXD trusts its certificate and that it can read
@@ -146,6 +167,7 @@ every allowed project. It then reports the same check to Omni every 30 seconds.
 | `network` | no | Managed network for `eth0`. Default: the profiles' NIC. |
 | `target` | no | Cluster member or `@group`. Default: LXD picks. |
 | `profiles` | no | Profiles in order. Default `[default]`. |
+| `name_prefix` | no | Names VMs `<name_prefix>-<n>` with the lowest free `n`. Lower-case letters, digits and hyphens, at most 58 characters. Default: the request ID. |
 
 ```yaml
 metadata:
@@ -161,7 +183,11 @@ spec:
       cpu: 3
       memory: 12288
       disk_size: 30
+      name_prefix: ops-worker
 ```
+
+The VMs of this class are `ops-worker-1`, `ops-worker-2` and `ops-worker-3`. Remove
+`name_prefix` to name them after the request IDs.
 
 ```bash
 omnictl apply -f machine-class.yaml
@@ -195,7 +221,7 @@ mise run build      # linux/amd64 binary in dist/
 The tests run the real Omni provision controller on an in-memory state against a
 fake LXD client (`internal/lxd/lxdtest`).
 
-CI builds `ghcr.io/danielbooth-cloud/omni-infra-provider-lxd`. A `v*` tag publishes
+CI builds `ghcr.io/danielboothcloud/omni-infra-provider-lxd`. A `v*` tag publishes
 that tag; pushes to `main` and `develop` publish `sha-<commit>`.
 
 ## License
