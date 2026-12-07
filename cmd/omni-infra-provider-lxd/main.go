@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/canonical/lxd/shared/units"
 	"github.com/siderolabs/omni/client/pkg/client"
 	"github.com/siderolabs/omni/client/pkg/infra"
 	"github.com/spf13/cobra"
@@ -40,6 +41,7 @@ var cfg struct {
 	providerDescription   string
 	lxd                   lxd.Config
 	lxdProjects           []string
+	memberMemoryReserve   string
 	concurrency           uint
 	healthCheckInterval   time.Duration
 	debug                 bool
@@ -77,6 +79,9 @@ func init() {
 
 	// Steps never block for long (imports run in the background), so a few workers let
 	// a whole machine set provision at once.
+	flags.StringVar(&cfg.memberMemoryReserve, "member-memory-reserve", envOr("MEMBER_MEMORY_RESERVE", "0"),
+		"RAM that VM memory limits must leave free on each cluster member, for example 16GiB; 0 lets LXD place VMs (env MEMBER_MEMORY_RESERVE)")
+
 	flags.UintVar(&cfg.concurrency, "concurrency", 4, "machine requests handled in parallel")
 	flags.DurationVar(&cfg.healthCheckInterval, "health-check-interval", 30*time.Second, "interval of the LXD health check reported to Omni")
 	flags.BoolVar(&cfg.debug, "debug", false, "enable debug logging")
@@ -99,6 +104,11 @@ func run(ctx context.Context) error {
 		return err
 	}
 
+	memoryReserve, err := units.ParseByteSizeString(cfg.memberMemoryReserve)
+	if err != nil {
+		return fmt.Errorf("--member-memory-reserve: %w", err)
+	}
+
 	cfg.lxd.UserAgent = version.Name + "/" + version.Tag
 
 	lxdClient, err := lxd.Connect(ctx, cfg.lxd)
@@ -107,8 +117,9 @@ func run(ctx context.Context) error {
 	}
 
 	provisioner, err := provider.NewProvisioner(lxdClient, provider.Options{
-		ProviderID:      meta.ProviderID,
-		AllowedProjects: cfg.lxdProjects,
+		ProviderID:          meta.ProviderID,
+		AllowedProjects:     cfg.lxdProjects,
+		MemberMemoryReserve: memoryReserve,
 	})
 	if err != nil {
 		return err
@@ -135,6 +146,7 @@ func run(ctx context.Context) error {
 		zap.String("omni", cfg.omniEndpoint),
 		zap.String("lxd", cfg.lxd.URL),
 		zap.Strings("projects", cfg.lxdProjects),
+		zap.Int64("member_memory_reserve_bytes", memoryReserve),
 	)
 
 	// WithEncodeRequestIDsIntoTokens is deliberately absent: the join config is baked

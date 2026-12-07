@@ -52,6 +52,37 @@ func (a *adapter) ListInstances(_ context.Context, project string) ([]api.Instan
 	return instances, nil
 }
 
+func (a *adapter) ListAllInstances(context.Context) ([]api.Instance, error) {
+	// GetInstances sets recursion=1, which includes expanded_config.
+	instances, err := a.server.GetInstances(lxdclient.GetInstancesArgs{
+		InstanceType: api.InstanceTypeAny,
+		AllProjects:  true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list instances in all projects: %w", err)
+	}
+
+	return instances, nil
+}
+
+func (a *adapter) ListClusterMembers(context.Context) ([]api.ClusterMember, error) {
+	members, err := a.server.GetClusterMembers()
+	if err != nil {
+		return nil, fmt.Errorf("list cluster members: %w", err)
+	}
+
+	return members, nil
+}
+
+func (a *adapter) GetMemberResources(_ context.Context, member string) (*api.Resources, error) {
+	resources, err := a.server.UseTarget(member).GetServerResources()
+	if err != nil {
+		return nil, fmt.Errorf("get resources of member %s: %w", member, err)
+	}
+
+	return resources, nil
+}
+
 func (a *adapter) CreateInstance(ctx context.Context, project, target string, req api.InstancesPost) error {
 	server := a.server.UseProject(project)
 	if target != "" {

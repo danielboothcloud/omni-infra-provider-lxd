@@ -15,8 +15,8 @@ import (
 
 // Client is the subset of the LXD API the provider calls.
 //
-// Every method takes the project explicitly: one provider serves several projects, and
-// a project set once on a shared client would leak between concurrent provision steps.
+// Every project-scoped method takes the project explicitly: one provider serves several
+// projects, and a project set once on a shared client would leak between provision steps.
 // Methods that start an LXD operation return only after it finishes.
 type Client interface {
 	GetServer(ctx context.Context) (*api.Server, error)
@@ -25,12 +25,19 @@ type Client interface {
 	// ListInstances returns instances of every type. Containers and VMs share one name
 	// space in a project, so name selection must see both.
 	ListInstances(ctx context.Context, project string) ([]api.Instance, error)
+	// ListAllInstances returns the instances of every project, with ExpandedConfig. A
+	// certificate restricted to some projects sees only those projects.
+	ListAllInstances(ctx context.Context) ([]api.Instance, error)
 	// CreateInstance places the instance on target when it is not empty (a member name
 	// or "@group"), otherwise LXD's scheduler picks the member.
 	CreateInstance(ctx context.Context, project, target string, req api.InstancesPost) error
 	UpdateInstanceState(ctx context.Context, project, name string, req api.InstanceStatePut) error
 	// DeleteInstance stops a running instance first.
 	DeleteInstance(ctx context.Context, project, name string) error
+
+	// ListClusterMembers fails on a server that is not clustered.
+	ListClusterMembers(ctx context.Context) ([]api.ClusterMember, error)
+	GetMemberResources(ctx context.Context, member string) (*api.Resources, error)
 
 	GetImageAlias(ctx context.Context, project, name string) (*api.ImageAliasesEntry, error)
 	ListImages(ctx context.Context, project string) ([]api.Image, error)
