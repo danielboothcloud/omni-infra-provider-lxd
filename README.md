@@ -23,7 +23,9 @@ after a failure or a restart.
    example `ops-workers-x7k2pq`. When the machine class sets `name_prefix`, the
    name is `<name_prefix>-<n>`, for example `ops-cp-1` (see
    [VM names](#vm-names)). The provider stores the name in its state. All later
-   steps and Deprovision use the stored name.
+   steps and Deprovision use the stored name. With `--member-memory-reserve`, the
+   provider also chooses or checks the cluster member (see
+   [Memory reserve](#memory-reserve)).
 4. `mapUUID`: reads the VM's `volatile.uuid` (its SMBIOS UUID, which Omni uses as the
    machine ID) and links the machine to the request in Omni.
 5. `hostnamePatch`: creates a Talos `HostnameConfig` patch, so the node's hostname is
@@ -62,6 +64,52 @@ When `name_prefix` is set, `createVM` lists all instances in the project and pic
 The hostname patch uses the VM name, so the Kubernetes node name is the same as the
 LXD instance name.
 
+### Memory reserve
+
+LXD places a VM without a `target` on the member with the fewest instances. LXD does
+not check memory. An overcommitted member can stop its Ceph OSD, and with `size 1`
+pools that stops every cluster. Set `--member-memory-reserve` (for example `16GiB`)
+to make the provider keep the sum of VM memory limits on each member at least that
+far below the member's RAM.
+
+When the reserve is above `0`, `createVM` does these steps before each create:
+
+1. It finds the candidate members:
+   - Without `target`: every `Online` member that LXD's scheduler can use. Members
+     with `scheduler.instance=manual` or `group` are not candidates.
+   - With `target: @group`: every `Online` member of the group, except members with
+     `scheduler.instance=manual`.
+   - With `target: <member>`: only that member.
+2. It reads each candidate's RAM (`/1.0/resources`, `memory.total`).
+3. It adds up `limits.memory` from the expanded config of every instance on each
+   candidate, in all projects. Stopped instances count, because a stopped VM claims
+   its memory when it starts. Profiles count, because the expanded config includes
+   them. An instance without `limits.memory` counts as `1GiB` (LXD's VM default),
+   and the provider logs a warning. A percentage counts as that part of the RAM.
+4. It calculates the free budget: RAM − reserve − sum of limits.
+5. It creates the VM on the candidate with the most free budget, if the machine
+   class `memory` fits there. With a member `target`, it keeps that member if the
+   VM fits.
+
+If no candidate has room, the provider does not create the VM. The request stays in
+PROVISIONING with an error that shows each member's budget, and Omni runs the step
+again every 30 seconds. A member with an instance that LXD cannot read, or with a
+`limits.memory` that the provider cannot parse, is never chosen.
+
+The provider makes one choice and create at a time, so two parallel requests do not
+pick the same member. With a reserve of `0` (the default), the provider makes no
+extra LXD calls and passes `target` to LXD as it is.
+
+Requirements and limits:
+
+- LXD must be clustered.
+- The LXD certificate must be unrestricted. A restricted certificate sees only its
+  projects, so the sums miss instances in other projects.
+- Only this provider's creates are checked. `lxc launch`, `lxc move`, cluster
+  evacuation and other clients that create or move instances are not checked.
+- Other instances of this provider (for example a second provider ID) do not share
+  the lock, so they can race each other.
+
 ### Limits
 
 - `amd64` only.
@@ -98,6 +146,9 @@ lxc config trust add microcloud: lxd-client.crt \
 Add more projects later with `lxc config trust edit`. The certificate has full
 control of these projects. In a project with `features.images=false`, it also
 controls the images of the `default` project.
+
+If you use `--member-memory-reserve`, do not restrict the certificate. The reserve
+must count the instances of all projects.
 
 ### 3. Get the LXD server certificate
 
@@ -151,6 +202,7 @@ every allowed project. It then reports the same check to Omni every 30 seconds.
 | `--lxd-client-key` | `LXD_CLIENT_KEY_FILE` | | Client key file. |
 | `--lxd-server-cert` | `LXD_SERVER_CERT_FILE` | | Server certificate to pin. Required. |
 | `--lxd-projects` | `LXD_PROJECTS` | | Allowed projects, comma-separated. Required. |
+| `--member-memory-reserve` | `MEMBER_MEMORY_RESERVE` | `0` | RAM that VM memory limits must leave free on each cluster member, for example `16GiB`. `0` lets LXD place VMs. See [Memory reserve](#memory-reserve). |
 | `--concurrency` | | `4` | Requests handled in parallel. |
 | `--health-check-interval` | | `30s` | Health check interval. |
 | `--debug` | | `false` | Debug logging. |
@@ -165,7 +217,7 @@ every allowed project. It then reports the same check to Omni every 30 seconds.
 | `disk_size` | yes | Root disk in GiB, at least 10. |
 | `storage_pool` | no | Root disk pool. Default `default`. |
 | `network` | no | Managed network for `eth0`. Default: the profiles' NIC. |
-| `target` | no | Cluster member or `@group`. Default: LXD picks. |
+| `target` | no | Cluster member or `@group`. Default: LXD picks, or the provider picks with `--member-memory-reserve`. |
 | `profiles` | no | Profiles in order. Default `[default]`. |
 | `name_prefix` | no | Names VMs `<name_prefix>-<n>` with the lowest free `n`. Lower-case letters, digits and hyphens, at most 58 characters. Default: the request ID. |
 

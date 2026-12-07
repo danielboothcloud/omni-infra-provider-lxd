@@ -46,6 +46,9 @@ type Options struct {
 	AllowedProjects []string
 	// HTTPClient downloads installation media. nil means http.DefaultClient.
 	HTTPClient *http.Client
+	// MemberMemoryReserve is the RAM in bytes that VM memory limits must leave free on
+	// each cluster member. 0 leaves placement to LXD and does not check memory.
+	MemberMemoryReserve int64
 }
 
 // Provisioner creates Talos VMs in LXD for Omni machine requests.
@@ -57,10 +60,14 @@ type Provisioner struct {
 	allowedProjects []string
 	imageMinAge     time.Duration
 	intervals       intervals
+	memoryReserve   int64
 
 	// imageMu stops image cleanup from deleting an image between the alias lookup and
 	// the instance create that uses it. Creates share it, cleanup takes it alone.
 	imageMu sync.RWMutex
+	// placementMu stops two creates from choosing a member on the same memory sums.
+	// Lock order: imageMu, then placementMu.
+	placementMu sync.Mutex
 }
 
 // NewProvisioner returns a Provisioner that uses client for all LXD calls.
@@ -73,12 +80,19 @@ func NewProvisioner(client lxd.Client, opts Options) (*Provisioner, error) {
 		return nil, errors.New("at least one allowed LXD project is required")
 	}
 
+	if opts.MemberMemoryReserve < 0 {
+		return nil, errors.New("member memory reserve must not be negative")
+	}
+
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
 
-	return newProvisioner(client, opts.ProviderID, opts.AllowedProjects, httpFetch(httpClient)), nil
+	p := newProvisioner(client, opts.ProviderID, opts.AllowedProjects, httpFetch(httpClient))
+	p.memoryReserve = opts.MemberMemoryReserve
+
+	return p, nil
 }
 
 func newProvisioner(client lxd.Client, providerID string, allowedProjects []string, fetch fetchFunc) *Provisioner {
@@ -349,7 +363,17 @@ func (p *Provisioner) createInstance(ctx context.Context, logger *zap.Logger, pc
 
 	req := instanceRequest(data, spec.InstanceName, fingerprint, markers)
 
-	if err = p.lxd.CreateInstance(ctx, spec.Project, data.Target, req); err != nil {
+	if p.memoryReserve > 0 {
+		p.placementMu.Lock()
+		defer p.placementMu.Unlock()
+	}
+
+	target, err := p.placementTarget(ctx, logger, data)
+	if err != nil {
+		return err
+	}
+
+	if err = p.lxd.CreateInstance(ctx, spec.Project, target, req); err != nil {
 		return p.createFailed(ctx, logger, spec.Project, spec.InstanceName, markers, err)
 	}
 
@@ -357,6 +381,7 @@ func (p *Provisioner) createInstance(ctx context.Context, logger *zap.Logger, pc
 		zap.String("instance", spec.InstanceName),
 		zap.String("project", spec.Project),
 		zap.String("image", spec.ImageAlias),
+		zap.String("target", target),
 	)
 
 	return nil

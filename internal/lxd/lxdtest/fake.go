@@ -26,7 +26,8 @@ const DefaultLocation = "member-1"
 // It models only the behaviour the provisioner relies on: 404 and 409 status errors,
 // a generated volatile.uuid, image lookup by fingerprint, and alias removal when an
 // image is deleted. It does not model features.images, so a test uses one project
-// for both instances and images.
+// for both instances and images. It does not model profiles: ExpandedConfig is the
+// instance config, unless a test adds an instance with its own ExpandedConfig.
 type Fake struct {
 	// Now gives image upload times, so tests can control image age.
 	Now func() time.Time
@@ -46,6 +47,10 @@ type Fake struct {
 	aliases   map[string]map[string]*api.ImageAliasesEntry
 	calls     map[string]int
 	failOnce  map[string]error
+	// members and memberMemory are empty until AddMember: a fake without members
+	// models a server that is not clustered.
+	members      map[string]api.ClusterMember
+	memberMemory map[string]uint64
 
 	mu sync.Mutex
 }
@@ -63,7 +68,26 @@ func New() *Fake {
 		aliases:   map[string]map[string]*api.ImageAliasesEntry{},
 		calls:     map[string]int{},
 		failOnce:  map[string]error{},
+
+		members:      map[string]api.ClusterMember{},
+		memberMemory: map[string]uint64{},
 	}
+}
+
+// AddMember stores a cluster member with totalMemory bytes of RAM. An empty Status
+// becomes "Online".
+func (f *Fake) AddMember(member api.ClusterMember, totalMemory uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if member.Status == "" {
+		member.Status = "Online"
+	}
+
+	member.Groups = slices.Clone(member.Groups)
+	member.Config = maps.Clone(member.Config)
+	f.members[member.ServerName] = member
+	f.memberMemory[member.ServerName] = totalMemory
 }
 
 // FailOnce makes the next call of the named method return err. Unlike Fail, it is
@@ -228,6 +252,70 @@ func (f *Fake) ListInstances(_ context.Context, project string) ([]api.Instance,
 	return out, nil
 }
 
+// ListAllInstances returns the instances of all projects, sorted by project and name.
+func (f *Fake) ListAllInstances(context.Context) ([]api.Instance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if err := f.record("ListAllInstances"); err != nil {
+		return nil, err
+	}
+
+	var out []api.Instance
+
+	for _, project := range slices.Sorted(maps.Keys(f.instances)) {
+		for _, name := range slices.Sorted(maps.Keys(f.instances[project])) {
+			out = append(out, *cloneInstance(f.instances[project][name]))
+		}
+	}
+
+	return out, nil
+}
+
+// ListClusterMembers returns the members sorted by name. Without members it fails as
+// LXD does on a server that is not clustered.
+func (f *Fake) ListClusterMembers(context.Context) ([]api.ClusterMember, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if err := f.record("ListClusterMembers"); err != nil {
+		return nil, err
+	}
+
+	if len(f.members) == 0 {
+		return nil, api.StatusErrorf(http.StatusInternalServerError, "Server is not clustered")
+	}
+
+	out := make([]api.ClusterMember, 0, len(f.members))
+	for _, name := range slices.Sorted(maps.Keys(f.members)) {
+		member := f.members[name]
+		member.Groups = slices.Clone(member.Groups)
+		member.Config = maps.Clone(member.Config)
+		out = append(out, member)
+	}
+
+	return out, nil
+}
+
+func (f *Fake) GetMemberResources(_ context.Context, member string) (*api.Resources, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if err := f.record("GetMemberResources"); err != nil {
+		return nil, err
+	}
+
+	total, ok := f.memberMemory[member]
+	if !ok {
+		return nil, notFound("Cluster member")
+	}
+
+	resources := &api.Resources{}
+	resources.Memory.Total = total
+
+	return resources, nil
+}
+
 func (f *Fake) CreateInstance(_ context.Context, project, target string, req api.InstancesPost) error {
 	if f.BeforeCreateInstance != nil {
 		if err := f.BeforeCreateInstance(project, req); err != nil {
@@ -285,7 +373,9 @@ func (f *Fake) CreateInstance(_ context.Context, project, target string, req api
 		StatusCode:  code,
 		Profiles:    slices.Clone(req.Profiles),
 		Config:      config,
-		Devices:     cloneDevices(req.Devices),
+		// LXD renders the profiles into ExpandedConfig; the fake has none.
+		ExpandedConfig: maps.Clone(config),
+		Devices:        cloneDevices(req.Devices),
 	}
 
 	return nil
@@ -485,6 +575,7 @@ func projectMap[V any](m map[string]map[string]V, project string) map[string]V {
 func cloneInstance(inst *api.Instance) *api.Instance {
 	clone := *inst
 	clone.Config = maps.Clone(inst.Config)
+	clone.ExpandedConfig = maps.Clone(inst.ExpandedConfig)
 	clone.Devices = cloneDevices(inst.Devices)
 	clone.Profiles = slices.Clone(inst.Profiles)
 
